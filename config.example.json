@@ -1,6 +1,7 @@
 {
   "intervalo_segundos": 10,
   "intervalo_processos": 5,
+  "tempo_ocioso_minutos": 5,
   "pasta_relatorio": "",
   "pastas_observadas": [
     "C:\\Users\\SeuUsuario\\Downloads",
@@ -15,5 +16,56 @@
   "historico_navegador": true,
   "print_jogo": false,
   "janela_erros_horas": 24,
-  "processos_ignorados_extras": []
+  "alerta_ram_percentual": 90,
+  "alerta_disco_gb": 15,
+  "processos_ignorados_extras": [],
+  "categorias": {
+    "Desenvolvimento & Estudos": [
+      "code.exe",
+      "pycharm64.exe",
+      "windowsterminal.exe",
+      "cmd.exe",
+      "powershell.exe",
+      "python.exe",
+      "pythonw.exe",
+      "ssms.exe",
+      "pgadmin4.exe",
+      "dbeaver.exe",
+      "git-bash.exe"
+    ],
+    "Trabalho & Escritório": [
+      "excel.exe",
+      "winword.exe",
+      "powerpnt.exe",
+      "soffice.bin",
+      "teams.exe",
+      "ms-teams.exe",
+      "outlook.exe",
+      "acrobat.exe",
+      "acrord32.exe",
+      "foxitpdfreader.exe"
+    ],
+    "Jogos & Emuladores": [
+      "pbz.exe",
+      "steam.exe",
+      "epicgameslauncher.exe",
+      "retroarch.exe",
+      "pcsx2.exe",
+      "dolphin.exe",
+      "rpcs3.exe",
+      "yuzu.exe",
+      "ryujinx.exe",
+      "shadps4.exe"
+    ],
+    "Navegação & Mídia": [
+      "chrome.exe",
+      "msedge.exe",
+      "firefox.exe",
+      "brave.exe",
+      "opera.exe",
+      "spotify.exe",
+      "vlc.exe",
+      "mpv.exe"
+    ]
+  }
 }

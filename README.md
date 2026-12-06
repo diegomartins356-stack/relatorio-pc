@@ -1,15 +1,16 @@
 # Relatório do PC
 
-Programa em Python para Windows que monitora o tempo de uso de aplicativos, sessões de jogos, abertura/fechamento de processos, eventos de sistema (desligamentos inesperados/erros) e alterações de arquivos, salvando relatórios diários em JSON e TXT diretamente no Google Drive.
+Agente de monitoramento local em Python para Windows que registra tempo ativo de aplicativos, detecção de ociosidade (AFK), categorias de atividade, sessões de jogos, telemetria de hardware, logs de sistema e alterações de arquivos, salvando relatórios diários e semanais no Google Drive.
 
 ## Funcionalidades
 
-- **Tempo por programa e janela ativa:** Registra o tempo ativo em cada executável e título de janela.
+- **Tempo ativo e detecção de ociosidade (AFK):** Contabiliza o tempo em cada janela ativa e pausa automaticamente quando você fica longe do teclado/mouse (via API nativa `GetLastInputInfo` do Windows), separando tempo produtivo de tempo ocioso.
+- **Categorização automática:** Agrupa o tempo gasto por área (*Desenvolvimento & Estudos*, *Trabalho & Escritório*, *Jogos & Emuladores*, *Navegação & Mídia*) com mapeamento personalizável.
 - **Rastreamento de processos:** Monitora abertura, fechamento e duração de programas, jogos e emuladores.
-- **Monitoramento de arquivos:** Registra criação, modificação, exclusão e movimentação de arquivos nas pastas configuradas (ignorando arquivos temporários e de cache).
+- **Monitoramento de arquivos:** Registra criação, modificação, exclusão e movimentação de arquivos nas pastas configuradas (ignorando temporários e caches).
 - **Sessões de jogo:** Agrupa o tempo contínuo no executável do jogo configurado, com opção de captura de tela ao encerrar.
-- **Diagnóstico do sistema:** Consulta o Log de Eventos do Windows na inicialização para identificar desligamentos inesperados, telas azuis (BugCheck) e falhas recentes de aplicativos.
-- **Persistência diária e virada de dia:** Carrega os dados acumulados caso o PC seja reiniciado no mesmo dia e zera os contadores automaticamente à meia-noite.
+- **Telemetria de hardware e diagnóstico:** Monitora picos de uso de memória RAM, espaço livre no disco `C:\` e consulta o Log de Eventos do Windows para identificar desligamentos inesperados, telas azuis (BugCheck) e falhas de aplicativos.
+- **Persistência diária, reset à meia-noite e resumo semanal:** Carrega os dados acumulados ao reiniciar o PC no mesmo dia, zera os contadores automaticamente à meia-noite e consolida os últimos 7 dias em `resumo-semanal.txt`.
 - **Histórico de navegação (opcional):** Lê visitas do dia no Google Chrome e Microsoft Edge sem bloquear o banco de dados do navegador.
 
 ## Privacidade
@@ -35,11 +36,12 @@ O script **nunca** registra:
    ```
 
 3. Na primeira execução, o script criará automaticamente um arquivo `config.json` (ou você pode copiar `config.example.json` para `config.json`) para personalizar suas preferências:
+   - `tempo_ocioso_minutos`: Minutos sem interação até considerar o PC ocioso (padrão: `5`).
    - `pasta_relatorio`: Deixe `""` para detecção automática do Google Drive ou informe o caminho completo.
    - `pastas_observadas`: Lista de diretórios monitorados para alterações de arquivos.
    - `jogo_exe`: Nome do executável principal do jogo (ex.: `PBZ.exe`).
-   - `historico_navegador`: `true` ou `false` para incluir sites visitados no Chrome/Edge.
-   - `print_jogo`: `true` ou `false` para capturar print ao encerrar o jogo.
+   - `alerta_ram_percentual` e `alerta_disco_gb`: Limites para alertas preventivos de hardware.
+   - `categorias`: Dicionário que associa cada categoria aos seus respectivos executáveis.
    - `processos_ignorados_extras`: Lista de executáveis adicionais que você deseja ocultar do relatório.
 
 ## Como Executar
@@ -54,5 +56,30 @@ Na pasta `Muse - Relatorio PC` dentro do seu Google Drive:
 
 - `relatorio-AAAA-MM-DD.json` — Dados estruturados completos do dia.
 - `resumo-AAAA-MM-DD.txt` — Resumo legível em texto simples.
+- `relatorio-semanal.json` e `resumo-semanal.txt` — Consolidado automático dos últimos 7 dias.
 - `status.txt` — Data/hora da última atualização e totais rápidos.
 - `print-jogo-HHMM.png` — Captura de tela (apenas se `print_jogo` estiver ativado).
+
+## Exemplo de Saída (`resumo-AAAA-MM-DD.txt`)
+
+```text
+Relatorio do PC — 2026-12-06
+Gerado as 22:30
+Tempo ativo: 4h 45min | Tempo ocioso (AFK): 38min
+
+Tempo por categoria:
+  - Desenvolvimento & Estudos: 2h 15min
+  - Jogos & Emuladores: 1h 40min
+  - Navegação & Mídia: 50min
+
+Tempo por programa:
+  - Code.exe: 1h 45min
+  - PBZ.exe: 1h 40min
+  - msedge.exe: 50min
+  - WindowsTerminal.exe: 30min
+
+Saude do Hardware & Sistema:
+  - RAM atual: 62.4% | Pico hoje: 78.1% (as 20:14)
+  - Disco C: 142.5 GB livres de 476.0 GB
+  - Desligamento anterior: Desligamento normal.
+```
