@@ -12,12 +12,17 @@ O que ele faz:
 - Anota arquivos criados, modificados, apagados e movidos nas pastas
   configuradas e nas pastas de programas (C:\Program Files e x86).
 - Anota sessões de jogo com início, fim e tempo total.
+- Mostra os sites mais visitados, a primeira e a última atividade do dia
+  e o tempo total de tela.
+- Detecta programas novos (nunca vistos antes) e processos suspeitos, e
+  alerta sobre sites impróprios (conteúdo adulto e apostas).
+- Mostra as janelas mais usadas, com o título e o tempo de cada uma.
 - Monitora saúde do hardware (picos de RAM e espaço livre em C:\) e logs de
   erro do Windows (desligamento inesperado, tela azul e falhas de apps).
 - Mantém o estado acumulado no mesmo dia caso o PC seja reiniciado, faz
   o reset automático à meia-noite e gera um consolidado semanal.
 
-O que ele NUNCA faz:
+O que ele não faz:
 - Não registra tecla digitada.
 - Não registra senha.
 - Não lê o conteúdo dos seus arquivos (só nome, pasta, hora e tamanho).
@@ -27,15 +32,18 @@ O que ele NUNCA faz:
 import ctypes
 import json
 import os
+import re
 import shutil
 import sqlite3
 import sys
 import tempfile
 import threading
 import time
+from collections import Counter
 from ctypes import wintypes
 from datetime import date, datetime, timedelta
 from pathlib import Path
+from urllib.parse import urlparse
 
 # ------------------------------------------------------------------
 # CONFIGURAÇÃO PADRÃO (mesclada automaticamente com config.json)
@@ -55,13 +63,18 @@ CONFIG_PADRAO = {
         r"C:\Program Files",
         r"C:\Program Files (x86)",
     ],
-    "jogo_exe": "PBZ.exe",
-    "historico_navegador": True,
+    "jogo_exe": "SeuJogo.exe",
+    "historico_navegador": False,
     "print_jogo": False,
     "janela_erros_horas": 24,
     "alerta_ram_percentual": 90,
     "alerta_disco_gb": 15,
     "processos_ignorados_extras": [],
+    "palavras_sites_alerta": [
+        "porno", "porn", "xxx", "xvideos", "pornhub", "redtube",
+        "xhamster", "onlyfans", "hentai", "sexo", "erotico", "camgirl",
+        "aposta", "apostas", "cassino", "casino", "bet", "blaze", "bet365",
+    ],
     "categorias": {
         "Desenvolvimento & Estudos": [
             "code.exe", "pycharm64.exe", "windowsterminal.exe",
@@ -74,7 +87,7 @@ CONFIG_PADRAO = {
             "acrord32.exe", "foxitpdfreader.exe",
         ],
         "Jogos & Emuladores": [
-            "pbz.exe", "steam.exe", "epicgameslauncher.exe",
+            "steam.exe", "epicgameslauncher.exe",
             "retroarch.exe", "pcsx2.exe", "dolphin.exe", "rpcs3.exe",
             "yuzu.exe", "ryujinx.exe", "shadps4.exe",
         ],
@@ -132,6 +145,47 @@ JANELA_ERROS_HORAS = CFG["janela_erros_horas"]
 ALERTA_RAM_PERCENTUAL = CFG["alerta_ram_percentual"]
 ALERTA_DISCO_GB = CFG["alerta_disco_gb"]
 CATEGORIAS_CONFIG = CFG.get("categorias", CONFIG_PADRAO["categorias"])
+
+# Palavras que disparam o alerta de sites quando aparecem no título ou
+# no host de um site visitado. A lista vem do config.json (chave
+# "palavras_sites_alerta"); se não existir, usa a lista padrão abaixo.
+# A comparação é por palavra inteira (o texto é separado por qualquer
+# caractere que não é letra ou número), então "sex" não casa com
+# "sexta" nem "bet" com "bet365" (mas "bet365" está na lista).
+PALAVRAS_SITES_ALERTA_PADRAO = {
+    "porno", "porn", "xxx", "xvideos", "pornhub", "redtube",
+    "xhamster", "onlyfans", "hentai", "sexo", "erotico", "camgirl",
+    "aposta", "apostas", "cassino", "casino", "bet", "blaze", "bet365",
+}
+PALAVRAS_SITES_ALERTA = {
+    str(p).lower()
+    for p in CFG.get("palavras_sites_alerta", PALAVRAS_SITES_ALERTA_PADRAO)
+}
+
+# Nomes de executáveis associados a mineração de criptomoeda e outros
+# usos suspeitos. Só o nome é verificado, junto com as regras de caminho
+# em verificar_processo_suspeito.
+EXECUTAVEIS_SUSPEITOS = {
+    "xmrig.exe", "minerd.exe", "nicehash.exe", "ethminer.exe",
+    "claymore.exe",
+}
+
+# Processos do sistema que só podem rodar do caminho legítimo do
+# Windows. Se um deles aparecer em outro caminho, é suspeito.
+PROCESSOS_SISTEMA_CRITICOS = {
+    "svchost.exe", "csrss.exe", "smss.exe", "lsass.exe",
+}
+CAMINHOS_SISTEMA_LEGITIMOS = (
+    "c:\\windows\\system32\\",
+    "c:\\windows\\syswow64\\",
+)
+
+# Arquivo com os nomes de executáveis já vistos (fica ao lado do
+# script, não vai para a pasta de relatórios). Serve para detectar
+# programas novos: o que nunca foi visto antes.
+ARQUIVO_PROGRAMAS_CONHECIDOS = (
+    Path(__file__).resolve().parent / "programas_conhecidos.json"
+)
 
 PASTAS_IGNORADAS = {"AppData", "Temp", ".git", "__pycache__", "$Recycle.Bin", "Cache", "Code Cache"}
 EXTENSOES_IGNORADAS = {".tmp", ".log", ".cache", ".crdownload", ".part", ".lock", ".etl"}
@@ -233,6 +287,12 @@ class Estado:
         self.sistema = {}             # resultado do monitor de erros
         self.programas_abertos = []    # {"programa", "caminho", "aberto_em", "fechado_em", "duracao_min", "tipo", "ainda_aberto"}
         self.processos_vistos = {}     # (pid, create_time) -> registro
+        self.primeira_atividade = None  # datetime da primeira amostra com janela ativa
+        self.ultima_atividade = None    # datetime da última amostra com janela ativa
+        self.programas_conhecidos = set()  # nomes de exe (minúsculos) já vistos
+        self.programas_novos = []       # {"programa", "caminho", "primeira_abertura"}
+        self.processos_suspeitos = []   # {"programa", "caminho", "motivo", "hora"}
+        self.suspeitos_vistos = set()   # (programa, caminho) já registrados (evita repetir)
         self.ram_pico_percentual = 0.0
         self.ram_pico_hora = None
 
@@ -248,6 +308,11 @@ class Estado:
         self.jogo_ultima_vez_ativo = None
         self.ram_pico_percentual = 0.0
         self.ram_pico_hora = None
+        self.primeira_atividade = None
+        self.ultima_atividade = None
+        self.programas_novos = []
+        self.processos_suspeitos = []
+        self.suspeitos_vistos = set()
         self.programas_abertos = [
             p for p in self.programas_abertos if p.get("ainda_aberto")
         ]
@@ -276,6 +341,18 @@ def carregar_estado_hoje(estado, pasta):
                     prog["fechado_em"] = dados.get("gerado_em", prog["aberto_em"])
             for j in dados.get("janelas_mais_usadas", []):
                 estado.tempo_por_janela[(j["app"], j["titulo"])] = j["segundos"]
+            primeira = dados.get("primeira_atividade")
+            if primeira:
+                estado.primeira_atividade = datetime.fromisoformat(primeira)
+            ultima = dados.get("ultima_atividade")
+            if ultima:
+                estado.ultima_atividade = datetime.fromisoformat(ultima)
+            estado.programas_novos = dados.get("programas_novos", [])
+            estado.processos_suspeitos = dados.get("processos_suspeitos", [])
+            estado.suspeitos_vistos = {
+                (s.get("programa", "").lower(), s.get("caminho", "").lower())
+                for s in estado.processos_suspeitos
+            }
             telemetria = dados.get("telemetria_hardware", {})
             estado.ram_pico_percentual = telemetria.get("ram_pico_percentual", 0.0)
             estado.ram_pico_hora = telemetria.get("ram_pico_hora")
@@ -367,6 +444,9 @@ def amostrador(estado, pasta, parar):
                     estado.tempo_ocioso_segundos += INTERVALO_SEGUNDOS
                     fechar_sessao_jogo(estado, pasta, agora)
                 elif exe:
+                    if estado.primeira_atividade is None:
+                        estado.primeira_atividade = agora
+                    estado.ultima_atividade = agora
                     estado.tempo_por_app[exe] = (
                         estado.tempo_por_app.get(exe, 0) + INTERVALO_SEGUNDOS
                     )
@@ -405,12 +485,114 @@ def classificar_programa(nome_exe):
     return "programa"
 
 
+def host_da_url(url):
+    """Devolve o host de uma URL em minúsculas, sem o www. inicial."""
+    try:
+        host = urlparse(url or "").netloc.lower()
+    except Exception:
+        host = ""
+    if host.startswith("www."):
+        host = host[4:]
+    return host or (url or "").lower()
+
+
+def palavras_de(texto):
+    """Separa o texto em palavras (letras e números), em minúsculas."""
+    return {
+        p for p in re.split(r"[^0-9a-zà-ú]+", (texto or "").lower()) if p
+    }
+
+
+def verificar_sites_alerta(visitas):
+    """Compara os sites visitados hoje com PALAVRAS_SITES_ALERTA.
+
+    Casa por palavra inteira no título ou no host da URL. Retorna a
+    lista de visitas que casaram: {"hora", "titulo", "url"}.
+    """
+    alertas = []
+    for visita in visitas:
+        palavras = palavras_de(visita.get("titulo")) | palavras_de(
+            host_da_url(visita.get("url"))
+        )
+        if palavras & PALAVRAS_SITES_ALERTA:
+            alertas.append(
+                {
+                    "hora": visita.get("hora") or "",
+                    "titulo": visita.get("titulo") or "",
+                    "url": visita.get("url") or "",
+                }
+            )
+    return alertas
+
+
+def carregar_programas_conhecidos():
+    """Lê o arquivo com os executáveis já vistos (ou vazio se não existir)."""
+    try:
+        if ARQUIVO_PROGRAMAS_CONHECIDOS.exists():
+            dados = json.loads(
+                ARQUIVO_PROGRAMAS_CONHECIDOS.read_text(encoding="utf-8")
+            )
+            if isinstance(dados, list):
+                return {str(nome).lower() for nome in dados}
+    except Exception as erro:
+        print(f"[aviso] nao consegui ler programas conhecidos: {erro}")
+    return set()
+
+
+def salvar_programas_conhecidos(conhecidos):
+    """Grava o arquivo com os executáveis já vistos."""
+    try:
+        ARQUIVO_PROGRAMAS_CONHECIDOS.write_text(
+            json.dumps(sorted(conhecidos), ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+    except Exception as erro:
+        print(f"[aviso] nao consegui salvar programas conhecidos: {erro}")
+
+
+def verificar_processo_suspeito(nome, caminho):
+    """Devolve o motivo se o processo parecer suspeito, ou None.
+
+    Checagem simples por nome e caminho — NÃO substitui antivírus.
+    O Windows Defender continua sendo a proteção real. Regras:
+    (a) executável rodando de pasta Temp ou Downloads;
+    (b) nome na lista de mineradores conhecidos;
+    (c) processo do sistema fora do caminho legítimo do Windows
+    (essa regra é verificada à parte, em rastreador_processos,
+    porque esses processos são ignorados no rastreio normal).
+    """
+    nome_lower = (nome or "").lower()
+    caminho_lower = (caminho or "").lower()
+    if nome_lower in EXECUTAVEIS_SUSPEITOS:
+        return "executavel conhecido de mineracao de criptomoeda"
+    if caminho_lower:
+        partes = caminho_lower.replace("/", "\\").split("\\")
+        if "temp" in partes:
+            return "executavel rodando de pasta temporaria (Temp)"
+        if "downloads" in partes:
+            return "executavel rodando da pasta Downloads"
+    return None
+
+
 def rastreador_processos(estado, parar):
-    """A cada INTERVALO_PROCESSOS, anota programas abertos e fechados."""
+    """A cada INTERVALO_PROCESSOS, anota programas abertos e fechados.
+
+    Compara o snapshot atual de processos com o anterior: processo novo
+    é 'aberto', processo que sumiu é 'fechado' (com duração). A chave é
+    (pid, create_time), então se o Windows reutilizar um pid o processo
+    antigo ainda é fechado e o novo é aberto. Processos do sistema
+    (PROCESSOS_IGNORADOS) e o próprio script são ignorados. Processos
+    que vivem menos que o intervalo podem não ser vistos.
+    Também marca programas novos (executáveis nunca vistos antes, salvos
+    em programas_conhecidos.json) e processos suspeitos (regras em
+    verificar_processo_suspeito; processos do sistema fora do caminho
+    legítimo são verificados à parte, antes do filtro de ignorados).
+    """
     while not parar.is_set():
         agora = datetime.now()
         try:
             snapshot = {}
+            suspeitos_sistema = []
             for proc in psutil.process_iter(["pid", "name", "exe", "create_time"]):
                 try:
                     info = proc.info
@@ -418,22 +600,46 @@ def rastreador_processos(estado, parar):
                     nome = info.get("name") or ""
                     if not pid or pid == os.getpid():
                         continue
-                    if nome.lower() in PROCESSOS_IGNORADOS:
-                        continue
+                    nome_lower = nome.lower()
                     inicio = info.get("create_time")
                     aberto_em = (
                         datetime.fromtimestamp(inicio) if inicio else agora
                     )
+                    caminho = info.get("exe") or ""
+                    if nome_lower in PROCESSOS_IGNORADOS:
+                        # Processos do sistema fora do caminho legítimo
+                        # são suspeitos mesmo sendo ignorados no rastreio.
+                        if (
+                            nome_lower in PROCESSOS_SISTEMA_CRITICOS
+                            and caminho
+                            and not caminho.lower().startswith(
+                                CAMINHOS_SISTEMA_LEGITIMOS
+                            )
+                        ):
+                            suspeitos_sistema.append(
+                                {
+                                    "programa": nome,
+                                    "caminho": caminho,
+                                    "motivo": "processo do sistema fora do caminho legitimo do Windows",
+                                    "hora": aberto_em.isoformat(timespec="seconds"),
+                                }
+                            )
+                        continue
                     chave = (pid, inicio)
                     snapshot[chave] = {
                         "programa": nome,
-                        "caminho": info.get("exe") or "",
+                        "caminho": caminho,
                         "aberto_em": aberto_em,
                         "tipo": classificar_programa(nome),
                     }
                 except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
                     continue
             with estado.trava:
+                for sus in suspeitos_sistema:
+                    chave_sus = (sus["programa"].lower(), sus["caminho"].lower())
+                    if chave_sus not in estado.suspeitos_vistos:
+                        estado.suspeitos_vistos.add(chave_sus)
+                        estado.processos_suspeitos.append(sus)
                 for chave, dados in snapshot.items():
                     if chave not in estado.processos_vistos:
                         registro = {
@@ -447,6 +653,43 @@ def rastreador_processos(estado, parar):
                         }
                         estado.programas_abertos.append(registro)
                         estado.processos_vistos[chave] = registro
+                        # Programa novo: executável nunca visto antes.
+                        nome_lower = dados["programa"].lower()
+                        if nome_lower not in estado.programas_conhecidos:
+                            estado.programas_conhecidos.add(nome_lower)
+                            estado.programas_novos.append(
+                                {
+                                    "programa": dados["programa"],
+                                    "caminho": dados["caminho"],
+                                    "primeira_abertura": dados["aberto_em"].isoformat(
+                                        timespec="seconds"
+                                    ),
+                                }
+                            )
+                            salvar_programas_conhecidos(
+                                estado.programas_conhecidos
+                            )
+                        # Processo suspeito pelas regras de nome/caminho.
+                        motivo = verificar_processo_suspeito(
+                            dados["programa"], dados["caminho"]
+                        )
+                        if motivo:
+                            chave_sus = (
+                                dados["programa"].lower(),
+                                dados["caminho"].lower(),
+                            )
+                            if chave_sus not in estado.suspeitos_vistos:
+                                estado.suspeitos_vistos.add(chave_sus)
+                                estado.processos_suspeitos.append(
+                                    {
+                                        "programa": dados["programa"],
+                                        "caminho": dados["caminho"],
+                                        "motivo": motivo,
+                                        "hora": dados["aberto_em"].isoformat(
+                                            timespec="seconds"
+                                        ),
+                                    }
+                                )
                 for chave in list(estado.processos_vistos):
                     if chave not in snapshot:
                         registro = estado.processos_vistos.pop(chave)
@@ -543,7 +786,7 @@ def ler_historico_navegadores():
         if not origem.exists():
             continue
         tmp = os.path.join(
-            tempfile.gettempdir(), f"muse_history_{nome.lower()}.db"
+            tempfile.gettempdir(), f"relatorio_history_{nome.lower()}.db"
         )
         try:
             shutil.copy2(str(origem), tmp)
@@ -756,12 +999,12 @@ def descobrir_pasta_relatorio():
     ]
     for base in candidatos:
         if base.exists():
-            return base / "Muse - Relatorio PC"
+            return base / "Relatorio PC"
     print("[aviso] nao achei a pasta do Google Drive.")
     print("        Instale o Google Drive para computador ou ajuste")
     print("        pasta_relatorio no arquivo config.json.")
-    print("        Por enquanto vou salvar em ~/Muse - Relatorio PC.")
-    return HOME / "Muse - Relatorio PC"
+    print("        Por enquanto vou salvar em ~/Relatorio PC.")
+    return HOME / "Relatorio PC"
 
 
 def gerar_resumo_semanal(pasta):
@@ -909,6 +1152,10 @@ def escrever_relatorio(estado, pasta):
                 )
             sessoes.append(copia)
         sistema = dict(estado.sistema)
+        primeira = estado.primeira_atividade
+        ultima = estado.ultima_atividade
+        novos = list(estado.programas_novos)
+        suspeitos = list(estado.processos_suspeitos)
         programas = []
         for prog in estado.programas_abertos:
             copia = dict(prog)
@@ -923,6 +1170,21 @@ def escrever_relatorio(estado, pasta):
 
     total_ativo_seg = sum(tempo_app.values())
     total_jogo = round(sum(s.get("minutos", 0) for s in sessoes), 1)
+    tempo_total_tela_seg = total_ativo_seg
+    sites = []
+    top_sites = []
+    sites_alerta = []
+    if HISTORICO_NAVEGADOR:
+        sites = ler_historico_navegadores()
+        contagem = Counter(
+            host_da_url(v.get("url")) for v in sites if v.get("url")
+        )
+        top_sites = [
+            {"host": host, "visitas": n}
+            for host, n in contagem.most_common(10)
+            if host
+        ]
+        sites_alerta = verificar_sites_alerta(sites)
 
     tempo_por_categoria = {}
     for exe, seg in tempo_app.items():
@@ -945,9 +1207,16 @@ def escrever_relatorio(estado, pasta):
         "programas_abertos_fechados": programas,
         "telemetria_hardware": telemetria,
         "sistema": sistema,
+        "primeira_atividade": primeira.isoformat(timespec="seconds") if primeira else None,
+        "ultima_atividade": ultima.isoformat(timespec="seconds") if ultima else None,
+        "tempo_total_tela_min": round(tempo_total_tela_seg / 60, 1),
+        "programas_novos": novos,
+        "processos_suspeitos": suspeitos,
+        "top_sites": top_sites,
+        "sites_alerta": sites_alerta,
     }
     if HISTORICO_NAVEGADOR:
-        relatorio["sites_navegadores"] = ler_historico_navegadores()
+        relatorio["sites_navegadores"] = sites
 
     caminho_json = pasta / f"relatorio-{hoje}.json"
     caminho_json.write_text(
@@ -959,8 +1228,15 @@ def escrever_relatorio(estado, pasta):
         f"Gerado as {agora:%H:%M}",
         f"Tempo ativo: {formatar_duracao(total_ativo_seg)} | Tempo ocioso (AFK): {formatar_duracao(tempo_ocioso)}",
         "",
-        "Tempo por categoria:",
     ]
+    if primeira and ultima:
+        linhas.append(
+            f"Primeira atividade: {primeira:%H:%M}, "
+            f"ultima atividade: {ultima:%H:%M}, "
+            f"tempo total de tela: {formatar_duracao(tempo_total_tela_seg)}"
+        )
+        linhas.append("")
+    linhas.append("Tempo por categoria:")
     for cat, seg in sorted(tempo_por_categoria.items(), key=lambda x: -x[1]):
         linhas.append(f"  - {cat}: {formatar_duracao(seg)}")
 
@@ -968,7 +1244,19 @@ def escrever_relatorio(estado, pasta):
     linhas.append("Tempo por programa:")
     for exe, seg in sorted(tempo_app.items(), key=lambda x: -x[1])[:15]:
         linhas.append(f"  - {exe}: {formatar_duracao(seg)}")
-
+    linhas.append("")
+    linhas.append("Janelas mais usadas:")
+    if janelas:
+        for janela in janelas[:10]:
+            titulo = janela["titulo"]
+            if len(titulo) > 80:
+                titulo = titulo[:77] + "..."
+            linhas.append(
+                f"  - {titulo} ({janela['app']}): "
+                f"{formatar_duracao(janela['segundos'])}"
+            )
+    else:
+        linhas.append("  - Nenhuma janela registrada ainda.")
     linhas.append("")
     linhas.append(f"Tempo de jogo ({JOGO_EXE}): {total_jogo} min")
     for sessao in sessoes:
@@ -996,8 +1284,25 @@ def escrever_relatorio(estado, pasta):
                 )
     else:
         linhas.append("  - Nenhum programa registrado ainda.")
-
     linhas.append("")
+    linhas.append("Programas novos hoje:")
+    if novos:
+        for novo in novos:
+            linhas.append(
+                f"  - {novo['programa']} ({novo['caminho']}) — "
+                f"primeira abertura {novo['primeira_abertura'][11:16]}"
+            )
+    else:
+        linhas.append("  - Nenhum programa novo hoje.")
+    linhas.append("")
+    if suspeitos:
+        linhas.append("Atenção — processos suspeitos:")
+        for sus in suspeitos:
+            linhas.append(
+                f"  - {sus['programa']} ({sus['caminho']}) — {sus['motivo']} "
+                f"({sus['hora'][11:16]})"
+            )
+        linhas.append("")
     linhas.append(f"Arquivos mexidos hoje: {len(eventos)}")
     for tipo in ("criado", "modificado", "apagado", "movido"):
         do_tipo = [e for e in eventos if e["tipo"] == tipo]
@@ -1050,9 +1355,18 @@ def escrever_relatorio(estado, pasta):
 
     if HISTORICO_NAVEGADOR:
         linhas.append("")
-        linhas.append(
-            f"Sites visitados hoje: {len(relatorio['sites_navegadores'])}"
-        )
+        linhas.append(f"Sites visitados hoje: {len(sites)}")
+        if top_sites:
+            linhas.append("Sites mais visitados:")
+            for item in top_sites:
+                linhas.append(f"  - {item['host']}: {item['visitas']}")
+        if sites_alerta:
+            linhas.append("Sites em alerta:")
+            for alerta in sites_alerta:
+                titulo = alerta["titulo"] or alerta["url"]
+                linhas.append(
+                    f"  - {alerta['hora'][11:16]} {titulo} ({alerta['url']})"
+                )
 
     caminho_txt = pasta / f"resumo-{hoje}.txt"
     caminho_txt.write_text("\n".join(linhas), encoding="utf-8")
@@ -1110,6 +1424,7 @@ def main():
 
     estado = Estado()
     estado.sistema = sistema
+    estado.programas_conhecidos = carregar_programas_conhecidos()
     carregar_estado_hoje(estado, pasta)
     gerar_resumo_semanal(pasta)
     parar = threading.Event()

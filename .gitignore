@@ -1,5 +1,16 @@
 # Configurações locais e dados pessoais
 config.json
+programas_conhecidos.json
 *.log
 __pycache__/
 *.pyc
+
+# Relatórios gerados pelo script (nunca vão para o repositório)
+relatorio-*.json
+resumo-*.txt
+status.txt
+rodando.flag
+print-jogo-*.png
+
+# Temporários do histórico de navegador
+relatorio_history_*.db

@@ -1,6 +1,6 @@
 # Relatório do PC
 
-Agente de monitoramento local em Python para Windows que registra tempo ativo de aplicativos, detecção de ociosidade (AFK), categorias de atividade, sessões de jogos, telemetria de hardware, logs de sistema e alterações de arquivos, salvando relatórios diários e semanais no Google Drive.
+Agente de monitoramento local em Python para Windows que registra tempo ativo de aplicativos, detecção de ociosidade (AFK), categorias de atividade, sessões de jogos, telemetria de hardware, logs de sistema e alterações de arquivos, salvando relatórios diários e semanais no Google Drive. Também mostra os sites mais visitados, detecta programas novos e processos suspeitos, e alerta sobre sites impróprios.
 
 ## Funcionalidades
 
@@ -12,6 +12,11 @@ Agente de monitoramento local em Python para Windows que registra tempo ativo de
 - **Telemetria de hardware e diagnóstico:** Monitora picos de uso de memória RAM, espaço livre no disco `C:\` e consulta o Log de Eventos do Windows para identificar desligamentos inesperados, telas azuis (BugCheck) e falhas de aplicativos.
 - **Persistência diária, reset à meia-noite e resumo semanal:** Carrega os dados acumulados ao reiniciar o PC no mesmo dia, zera os contadores automaticamente à meia-noite e consolida os últimos 7 dias em `resumo-semanal.txt`.
 - **Histórico de navegação (opcional):** Lê visitas do dia no Google Chrome e Microsoft Edge sem bloquear o banco de dados do navegador.
+- **Sites mais visitados e alerta de sites:** Lista os 10 sites mais visitados do dia e marca os que casam com a lista de palavras de alerta (`palavras_sites_alerta` no `config.json`), por palavra inteira no título ou no endereço.
+- **Primeira e última atividade:** Registra a primeira e a última atividade do dia e o tempo total de tela.
+- **Programas novos:** Detecta executáveis que nunca rodaram antes (lista persistida em `programas_conhecidos.json`) e os marca no resumo.
+- **Processos suspeitos:** Marca processos rodando de pasta temporária ou Downloads, nomes conhecidos de mineração e processos do sistema fora do caminho legítimo do Windows. É uma checagem simples por nome e caminho e não substitui antivírus.
+- **Janelas mais usadas:** Mostra as 10 janelas com mais tempo na tela, com o título e a duração de cada uma.
 
 ## Privacidade
 
@@ -28,7 +33,7 @@ O script **nunca** registra:
 
 ## Instalação
 
-1. Clone ou baixe os arquivos para uma pasta local (ex.: `C:\Muse\ponte-pc`).
+1. Clone ou baixe os arquivos para uma pasta local (ex.: `C:\RelatorioPC`).
 2. Abra o terminal na pasta e instale as dependências:
 
    ```bash
@@ -39,7 +44,9 @@ O script **nunca** registra:
    - `tempo_ocioso_minutos`: Minutos sem interação até considerar o PC ocioso (padrão: `5`).
    - `pasta_relatorio`: Deixe `""` para detecção automática do Google Drive ou informe o caminho completo.
    - `pastas_observadas`: Lista de diretórios monitorados para alterações de arquivos.
-   - `jogo_exe`: Nome do executável principal do jogo (ex.: `PBZ.exe`).
+   - `jogo_exe`: Nome do executável principal do jogo (ex.: `SeuJogo.exe`).
+   - `historico_navegador`: Vem desligado (`false`); coloque `true` para registrar os sites visitados no Chrome e no Edge.
+   - `palavras_sites_alerta`: Lista de palavras que disparam o alerta de sites (conteúdo adulto e apostas). O casamento é por palavra inteira no título ou no endereço do site.
    - `alerta_ram_percentual` e `alerta_disco_gb`: Limites para alertas preventivos de hardware.
    - `categorias`: Dicionário que associa cada categoria aos seus respectivos executáveis.
    - `processos_ignorados_extras`: Lista de executáveis adicionais que você deseja ocultar do relatório.
@@ -52,7 +59,7 @@ O script **nunca** registra:
 
 ## Arquivos Gerados
 
-Na pasta `Muse - Relatorio PC` dentro do seu Google Drive:
+Na pasta `Relatorio PC` dentro do seu Google Drive:
 
 - `relatorio-AAAA-MM-DD.json` — Dados estruturados completos do dia.
 - `resumo-AAAA-MM-DD.txt` — Resumo legível em texto simples.
@@ -66,6 +73,7 @@ Na pasta `Muse - Relatorio PC` dentro do seu Google Drive:
 Relatorio do PC — 2026-12-06
 Gerado as 22:30
 Tempo ativo: 4h 45min | Tempo ocioso (AFK): 38min
+Primeira atividade: 09:12, ultima atividade: 22:28, tempo total de tela: 4h 45min
 
 Tempo por categoria:
   - Desenvolvimento & Estudos: 2h 15min
@@ -74,9 +82,20 @@ Tempo por categoria:
 
 Tempo por programa:
   - Code.exe: 1h 45min
-  - PBZ.exe: 1h 40min
+  - SeuJogo.exe: 1h 40min
   - msedge.exe: 50min
   - WindowsTerminal.exe: 30min
+
+Janelas mais usadas:
+  - Seu Jogo (SeuJogo.exe): 1h 40min
+  - Projeto - Visual Studio Code (Code.exe): 1h 30min
+
+Programas novos hoje:
+  - Nenhum programa novo hoje.
+
+Sites mais visitados:
+  - github.com: 42
+  - stackoverflow.com: 18
 
 Saude do Hardware & Sistema:
   - RAM atual: 62.4% | Pico hoje: 78.1% (as 20:14)

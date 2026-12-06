@@ -12,13 +12,18 @@
     "C:\\Program Files",
     "C:\\Program Files (x86)"
   ],
-  "jogo_exe": "PBZ.exe",
-  "historico_navegador": true,
+  "jogo_exe": "SeuJogo.exe",
+  "historico_navegador": false,
   "print_jogo": false,
   "janela_erros_horas": 24,
   "alerta_ram_percentual": 90,
   "alerta_disco_gb": 15,
   "processos_ignorados_extras": [],
+  "palavras_sites_alerta": [
+    "porno", "porn", "xxx", "xvideos", "pornhub", "redtube",
+    "xhamster", "onlyfans", "hentai", "sexo", "erotico", "camgirl",
+    "aposta", "apostas", "cassino", "casino", "bet", "blaze", "bet365"
+  ],
   "categorias": {
     "Desenvolvimento & Estudos": [
       "code.exe",
@@ -46,7 +51,6 @@
       "foxitpdfreader.exe"
     ],
     "Jogos & Emuladores": [
-      "pbz.exe",
       "steam.exe",
       "epicgameslauncher.exe",
       "retroarch.exe",
