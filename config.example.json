@@ -1,0 +1,19 @@
+{
+  "intervalo_segundos": 10,
+  "intervalo_processos": 5,
+  "pasta_relatorio": "",
+  "pastas_observadas": [
+    "C:\\Users\\SeuUsuario\\Downloads",
+    "C:\\Users\\SeuUsuario\\Documents",
+    "C:\\Users\\SeuUsuario\\Desktop"
+  ],
+  "pastas_programas": [
+    "C:\\Program Files",
+    "C:\\Program Files (x86)"
+  ],
+  "jogo_exe": "PBZ.exe",
+  "historico_navegador": true,
+  "print_jogo": false,
+  "janela_erros_horas": 24,
+  "processos_ignorados_extras": []
+}

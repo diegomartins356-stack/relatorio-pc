@@ -1,0 +1,5 @@
+# Configurações locais e dados pessoais
+config.json
+*.log
+__pycache__/
+*.pyc
