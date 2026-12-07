@@ -26,6 +26,30 @@ O script **nunca** registra:
 - Conteúdo interno de arquivos (apenas metadados como nome, diretório, data/hora e tamanho)
 - Gravação contínua de tela
 
+## Arquitetura (v0.1.0)
+
+O `relatorio_pc.py` é um entrypoint fino: chama `ponte_pc.cli.main()`, então
+`iniciar.bat`, `iniciar-oculto.vbs` e os atalhos antigos do Windows continuam
+funcionando sem alteração.
+
+| Módulo | Responsabilidade |
+|---|---|
+| `ponte_pc/config.py` | `config.json`, validação de tipos/faixas, constantes e categorias |
+| `ponte_pc/io_utils.py` | `escrever_atomico()` (temporário + `fsync` + `os.replace`) e log rotativo |
+| `ponte_pc/win_api.py` | `GetTickCount64`/`GetLastInputInfo`, ociosidade e Event Log |
+| `ponte_pc/state.py` | classe `Estado`, limites de memória e virada do dia |
+| `ponte_pc/collectors.py` | processos, histórico de navegador, hardware e amostrador |
+| `ponte_pc/watcher.py` | watchdog com debounce e pastas observadas |
+| `ponte_pc/reports.py` | relatórios diário/semanal (JSON e TXT) e `status.txt` |
+| `ponte_pc/cli.py` | threads, encerramento e loop principal |
+
+Instalação como pacote (inclui o `pytest` para os testes):
+
+```bash
+pip install -e ".[dev]"
+python -m pytest
+```
+
 ## Pré-requisitos
 
 1. **Python 3.10 ou superior** instalado com a opção *"Add Python to PATH"* marcada.

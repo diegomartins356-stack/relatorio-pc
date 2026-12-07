@@ -1,16 +1,27 @@
-# Configurações locais e dados pessoais
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.venv/
+venv/
+
+# Aider / ferramentas locais
+.aider*
+*.log
+*.tmp
+
+# Dados locais gerados pelo monitor (não versionar)
 config.json
 programas_conhecidos.json
-*.log
-__pycache__/
-*.pyc
-
-# Relatórios gerados pelo script (nunca vão para o repositório)
+rodando.flag
+status.txt
 relatorio-*.json
 resumo-*.txt
-status.txt
-rodando.flag
+relatorio-semanal.json
+relatorio-semanal.txt
+resumo-semanal.txt
 print-jogo-*.png
-
-# Temporários do histórico de navegador
 relatorio_history_*.db

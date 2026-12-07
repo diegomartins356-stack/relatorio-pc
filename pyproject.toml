@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ponte-pc"
+version = "0.1.0"
+description = "Monitor local de atividade do PC, privado e sem conteúdo de arquivos"
+readme = "README.md"
+requires-python = ">=3.10"
+authors = [{ name = "Ponte PC" }]
+dependencies = [
+    "psutil>=5.9",
+    "pywin32>=306; sys_platform == 'win32'",
+    "watchdog>=3.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0"]
+
+[project.scripts]
+ponte-pc = "ponte_pc.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["ponte_pc*"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
